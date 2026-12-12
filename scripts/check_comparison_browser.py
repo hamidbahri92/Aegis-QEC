@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -37,6 +38,12 @@ with TemporaryDirectory() as tmp, sync_playwright() as pw:
     p.get_by_label("Expected SHA-256").press("Enter")
     click("Verify and replay")
     p.get_by_text("Sample hashes, predictions", exact=False).wait_for()
+    if os.environ.get("AEGIS_TEST_QUALIFICATION") == "1":
+        p.get_by_role("button", name="Measure replay", exact=True).press("Enter")
+        p.get_by_text("Download all attempts", exact=True).wait_for(timeout=420000)
+        report = json.loads(save("Download all attempts").read_bytes())
+        assert len(report["pairs"]) == 12
+        assert all(row["ok"] == 12 for row in report["counts"])
     click("Compare saved predictions")
     a = save("Baseline example")
     c = save("Candidate example")

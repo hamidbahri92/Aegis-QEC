@@ -129,3 +129,29 @@ python -m aegis_qec.replay replay.json DIGEST
 Replay is limited to the two built-in Lab decoders and generated circuits. It checks the file digest, circuit and sample hashes, predictions and accuracy against the recorded data. It does not authenticate the author, prove how samples were generated or verify timing. Match the recorded software versions if replay differs.
 
 For browser regression testing, start the workbench on loopback port 8501. In a separate shell with Playwright and Chromium installed run `python scripts/check_comparison_browser.py`.
+
+### Measure operational reliability separately
+
+In **Verify a replay**, find **Measure speed and reliability on this machine**. Alternatively use the CLI with the independently supplied digest.
+
+```bash
+python -m aegis_qec.qualification replay.json DIGEST --runs 12 --timeout 15 --speed-margin 0.1 --failure-margin 0 > attempts.json
+```
+
+This checks completed, replayable Lab results. Initial verification is a prerequisite outside the timed attempts. Each attempt starts a fresh local process with a wall-clock timeout including startup. Each worker warms up once and reports the median of two decode times. A nonzero exit counts as failed, a timeout as timed out, and unusable output or a prediction hash mismatch as invalid. All three count as operational failures, regardless of logical accuracy. A failed preflight produces no measurement. A failed attempt withholds the speed verdict.
+
+The output keeps each pair in baseline, candidate order. Execution alternates which decoder starts first. Each two-pair block yields the geometric mean of the candidate/baseline decode time ratios. With at least six independent blocks sharing a common median, their minimum and maximum bound that median with at least 96.875% coverage. More blocks make this range more conservative. Speed verdicts require the whole range to clear the chosen margin around 1. Operational failure differences use the same paired interval as logical failures, applied to attempts. These are separate, per-metric intervals. Shared load, thermal drift and dependent failures may invalidate the assumptions. This repeated-batch test cannot establish production uptime.
+
+To recompute the recorded summaries from raw pairs, use the original prespecified margins.
+
+```python
+import json
+from pathlib import Path
+from aegis_qec.qualification import summarize
+
+record = json.loads(Path("attempts.json").read_text())
+computed = summarize(record["pairs"], speed_margin=0.1, failure_margin=0)
+assert all(record[k] == v for k, v in computed.items())
+```
+
+Set `AEGIS_TEST_QUALIFICATION=1` when running the browser check to include the 24-process workload.

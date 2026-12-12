@@ -23,9 +23,93 @@ def replay_panel():
             st.error("Could not verify the replay. Check the original file, digest and package versions.")
             st.text(str(exc))
             return
+        st.session_state["lab_verified"] = (record.file_id, digest, verified)
+    saved = st.session_state.get("lab_verified")
+    if record and saved and saved[:2] == (record.file_id, digest):
+        verified = saved[2]
         st.success("Sample hashes, predictions and accuracy matched. Timing was not verified.")
         st.info(summary(verified["pairwise_disagreements"][0]))
-        st.json(verified)
+        with st.expander("Inspect verified record"):
+            st.json(verified)
+
+    with st.container(border=True):
+        st.subheader("Measure speed and reliability on this machine")
+        from aegis_qec.qualification import qualify
+
+        st.write(
+            "Repeat the same saved batch in fresh processes. Each pair runs the baseline and candidate once. "
+            "The order alternates. Timeouts include startup. Decode timing excludes startup."
+        )
+        runs = st.selectbox("Paired attempts", [12, 24, 36])
+        timeout = st.number_input("Seconds allowed per process", 1, 60, 15)
+        speed = st.number_input("Required reduction in decode time (%)", 0.0, 99.0, 10.0) / 100
+        failure = (
+            st.number_input("Meaningful change in process failure rate (percentage points)", 0.0, 100.0, 0.0) / 100
+        )
+        st.caption(
+            f"{2 * runs} processes · up to {2 * runs * timeout} seconds of timeout budget. Keep this machine idle."
+        )
+        key = (record.file_id if record else None, digest, runs, timeout, speed, failure)
+        if st.button("Measure replay", key="start_lab_measurement", disabled=not record or not digest):
+            bar = st.progress(0, text="Checking replay…")
+            try:
+                if record.size > 16_000_000:
+                    raise ValueError("Record exceeds 16 MB.")
+                result = qualify(
+                    record.getvalue(),
+                    digest,
+                    runs=runs,
+                    timeout=timeout,
+                    speed_margin=speed,
+                    failure_margin=failure,
+                    progress=lambda i, n: bar.progress(i / n, text=f"Completed pair {i} of {n}"),
+                )
+                st.session_state["lab_qualification"] = (key, result)
+            except (
+                OSError,
+                ValueError,
+                KeyError,
+                TypeError,
+                RuntimeError,
+                ImportError,
+                OverflowError,
+                RecursionError,
+            ) as exc:
+                st.error("Measurement stopped. Check the replay record and available resources.")
+                st.text(str(exc))
+            finally:
+                bar.empty()
+        if "lab_qualification" in st.session_state:
+            old, report = st.session_state["lab_qualification"]
+            if old != key:
+                st.warning("Previous measurement · inputs changed.")
+            timing = report["timing"]
+            reliability = report["operational_failure"]
+            st.write(f"Decode time · **{timing['verdict']}**")
+            if "ratio_interval" in timing:
+                low, high = timing["ratio_interval"]
+                st.write(
+                    f"Candidate / baseline · {timing['median_time_ratio']:.3f}× "
+                    f"(conservative median interval {low:.3f}–{high:.3f}×). Below 1 favors the candidate."
+                )
+            else:
+                st.write("A process did not complete successfully. Timing comparisons are withheld.")
+            st.write(f"Operational reliability · **{reliability['verdict']}**")
+            st.dataframe(
+                [
+                    dict(decoder=name, **counts)
+                    for name, counts in zip(report["configuration"]["decoders"], report["counts"], strict=True)
+                ],
+                hide_index=True,
+            )
+            st.caption(
+                f"Failure rate difference interval {reliability['delta_low']:+.2%} to "
+                f"{reliability['delta_high']:+.2%} · Logical errors are counted separately. "
+                "Intervals assume independent repeats under stable conditions. Machine load can violate this."
+            )
+            st.download_button(
+                "Download all attempts", json.dumps(report, indent=2), "qualification.json", "application/json"
+            )
 
 
 def comparison_lab():
