@@ -10,6 +10,10 @@ Use Aegis when you want to run complete QEC experiments rather than wire togethe
 
 The PyPI distribution is **`aegis-qec`**. The public Python namespace is **`aegis_qec`**. The historical **`a3d`** namespace remains importable for compatibility.
 
+## Reproduce a decoder comparison
+
+[Check 200,000 simulated shots without installing Aegis](examples/decoder_audit/README.md). Compare standard and correlated PyMatching on identical samples. Both low-noise cases were inconclusive. Can you reproduce the counts on your machine? [Share a result or discrepancy](https://github.com/hamidbahri92/Aegis-QEC/issues/new?template=research-result.yml&title=%5BResearch%5D%20Decoder%20audit%20replication).
+
 ## Learn and contribute to quantum error correction
 
 New to quantum error correction, studying surface codes, teaching a course, or testing a decoder? Start with [Learn, test, and contribute](docs/START_HERE.md). It offers a runnable first experiment, clearly distinguishes simulation from hardware results, and invites reproducibility reports, questions, teaching improvements, and small pull requests. Join our [community discussions](https://github.com/hamidbahri92/Aegis-QEC/discussions/53) for questions, ideas, and collaboration; see [Contributing](CONTRIBUTING.md) for the development workflow and [Issues](https://github.com/hamidbahri92/Aegis-QEC/issues) for reproducible reports and focused tasks.
