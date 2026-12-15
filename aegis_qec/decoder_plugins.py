@@ -9,6 +9,8 @@ from typing import Any
 import numpy as np
 import pymatching
 
+from .packed import read_packed_file, validate_packed
+
 
 def _require_stim():
     try:
@@ -28,19 +30,10 @@ def _validate_predictions(
     num_observables: int,
     decoder_name: str,
 ) -> np.ndarray:
-    array = np.asarray(predictions)
-    expected_shape = (int(num_shots), (int(num_observables) + 7) // 8)
-    if array.dtype != np.uint8:
-        raise ValueError(
-            f"Decoder {decoder_name!r} returned dtype={array.dtype}; "
-            "bit-packed predictions must use numpy.uint8."
-        )
-    if array.shape != expected_shape:
-        raise ValueError(
-            f"Decoder {decoder_name!r} returned shape={array.shape}; "
-            f"expected {expected_shape}."
-        )
-    return np.ascontiguousarray(array)
+    return validate_packed(
+        predictions, num_bits=num_observables, num_shots=num_shots,
+        label=f"Decoder {decoder_name!r} predictions",
+    )
 
 
 class _CompiledPyMatchingDecoder:
@@ -49,6 +42,7 @@ class _CompiledPyMatchingDecoder:
     def __init__(self, dem: Any, *, enable_correlations: bool):
         self.enable_correlations = bool(enable_correlations)
         self.num_observables = int(dem.num_observables)
+        self.num_detectors = int(dem.num_detectors)
         self.matching = pymatching.Matching.from_detector_error_model(
             dem,
             enable_correlations=self.enable_correlations,
@@ -59,15 +53,16 @@ class _CompiledPyMatchingDecoder:
         *,
         bit_packed_detection_event_data: np.ndarray,
     ) -> np.ndarray:
+        dets = validate_packed(bit_packed_detection_event_data, num_bits=self.num_detectors, label="Detector input")
         result = self.matching.decode_batch(
-            bit_packed_detection_event_data,
+            dets,
             bit_packed_shots=True,
             bit_packed_predictions=True,
             enable_correlations=self.enable_correlations,
         )
         return _validate_predictions(
             result,
-            num_shots=bit_packed_detection_event_data.shape[0],
+            num_shots=dets.shape[0],
             num_observables=self.num_observables,
             decoder_name="aegis-pymatching",
         )
@@ -107,13 +102,7 @@ class AegisPyMatchingSinterDecoder:
                 f"DEM has {dem.num_observables} observables, expected {num_obs}."
             )
 
-        num_det_bytes = (int(num_dets) + 7) // 8
-        dets = np.fromfile(
-            dets_b8_in_path,
-            dtype=np.uint8,
-            count=int(num_shots) * num_det_bytes,
-        )
-        dets = dets.reshape((int(num_shots), num_det_bytes))
+        dets = read_packed_file(dets_b8_in_path, num_bits=int(num_dets), num_shots=int(num_shots), label="Detector file")
         predictions = self.compile_decoder_for_dem(
             dem=dem
         ).decode_shots_bit_packed(
@@ -131,7 +120,9 @@ class _ValidatedCompiledDecoder:
         *,
         decoder_name: str,
         num_observables: int,
+        num_detectors: int,
     ):
+        self.num_detectors = num_detectors
         self.compiled = compiled
         self.decoder_name = str(decoder_name)
         self.num_observables = int(num_observables)
@@ -141,9 +132,9 @@ class _ValidatedCompiledDecoder:
         *,
         bit_packed_detection_event_data: np.ndarray,
     ) -> np.ndarray:
-        dets = np.asarray(bit_packed_detection_event_data, dtype=np.uint8)
+        dets = validate_packed(bit_packed_detection_event_data, num_bits=self.num_detectors, label="Detector input")
         result = self.compiled.decode_shots_bit_packed(
-            bit_packed_detection_event_data=dets
+            bit_packed_detection_event_data=dets.copy()
         )
         return _validate_predictions(
             result,
@@ -176,16 +167,8 @@ class _FileBackedCompiledDecoder:
         *,
         bit_packed_detection_event_data: np.ndarray,
     ) -> np.ndarray:
-        dets = np.asarray(bit_packed_detection_event_data, dtype=np.uint8)
-        expected_det_bytes = (self.num_detectors + 7) // 8
-        if dets.ndim != 2 or dets.shape[1] != expected_det_bytes:
-            raise ValueError(
-                f"Decoder {self.decoder_name!r} received detector data with "
-                f"shape={dets.shape}; expected (*, {expected_det_bytes})."
-            )
-
+        dets = validate_packed(bit_packed_detection_event_data, num_bits=self.num_detectors, label="Detector input")
         num_shots = int(dets.shape[0])
-        num_obs_bytes = (self.num_observables + 7) // 8
         with tempfile.TemporaryDirectory() as raw_tmp:
             tmp_dir = Path(raw_tmp)
             dem_path = tmp_dir / "model.dem"
@@ -203,11 +186,7 @@ class _FileBackedCompiledDecoder:
                 obs_predictions_b8_out_path=obs_path,
                 tmp_dir=tmp_dir,
             )
-            predictions = np.fromfile(
-                obs_path,
-                dtype=np.uint8,
-                count=num_shots * num_obs_bytes,
-            ).reshape((num_shots, num_obs_bytes))
+            predictions = read_packed_file(obs_path, num_bits=self.num_observables, num_shots=num_shots, label="Plugin prediction file")
 
         return _validate_predictions(
             predictions,
@@ -251,6 +230,7 @@ class DecoderPluginAdapter:
                     compiled,
                     decoder_name=self.name,
                     num_observables=int(dem.num_observables),
+                    num_detectors=int(dem.num_detectors),
                 )
 
         if not self.has_file:
@@ -278,6 +258,7 @@ class DecoderPluginAdapter:
         tmp_dir,
     ) -> None:
         if self.has_file:
+            read_packed_file(dets_b8_in_path, num_bits=int(num_dets), num_shots=int(num_shots), label="Detector file")
             self.decoder.decode_via_files(
                 num_shots=num_shots,
                 num_dets=num_dets,
@@ -287,13 +268,7 @@ class DecoderPluginAdapter:
                 obs_predictions_b8_out_path=obs_predictions_b8_out_path,
                 tmp_dir=tmp_dir,
             )
-            expected_bytes = int(num_shots) * ((int(num_obs) + 7) // 8)
-            actual_bytes = Path(obs_predictions_b8_out_path).stat().st_size
-            if actual_bytes != expected_bytes:
-                raise ValueError(
-                    f"Decoder plugin {self.name!r} wrote {actual_bytes} "
-                    f"prediction bytes; expected {expected_bytes}."
-                )
+            read_packed_file(obs_predictions_b8_out_path, num_bits=int(num_obs), num_shots=int(num_shots), label="Plugin prediction file")
             return
 
         stim = _require_stim()
@@ -306,12 +281,7 @@ class DecoderPluginAdapter:
             raise ValueError(
                 f"DEM has {dem.num_observables} observables, expected {num_obs}."
             )
-        num_det_bytes = (int(num_dets) + 7) // 8
-        dets = np.fromfile(
-            dets_b8_in_path,
-            dtype=np.uint8,
-            count=int(num_shots) * num_det_bytes,
-        ).reshape((int(num_shots), num_det_bytes))
+        dets = read_packed_file(dets_b8_in_path, num_bits=int(num_dets), num_shots=int(num_shots), label="Detector file")
         predictions = self.compile_decoder_for_dem(
             dem=dem
         ).decode_shots_bit_packed(
