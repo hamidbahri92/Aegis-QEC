@@ -102,7 +102,9 @@ class AegisPyMatchingSinterDecoder:
                 f"DEM has {dem.num_observables} observables, expected {num_obs}."
             )
 
-        dets = read_packed_file(dets_b8_in_path, num_bits=int(num_dets), num_shots=int(num_shots), label="Detector file")
+        dets = read_packed_file(
+            dets_b8_in_path, num_bits=int(num_dets), num_shots=int(num_shots), label="Detector file",
+        )
         predictions = self.compile_decoder_for_dem(
             dem=dem
         ).decode_shots_bit_packed(
@@ -186,7 +188,9 @@ class _FileBackedCompiledDecoder:
                 obs_predictions_b8_out_path=obs_path,
                 tmp_dir=tmp_dir,
             )
-            predictions = read_packed_file(obs_path, num_bits=self.num_observables, num_shots=num_shots, label="Plugin prediction bytes")
+            predictions = read_packed_file(
+                obs_path, num_bits=self.num_observables, num_shots=num_shots, label="Plugin prediction bytes",
+            )
 
         return _validate_predictions(
             predictions,
@@ -268,7 +272,9 @@ class DecoderPluginAdapter:
                 obs_predictions_b8_out_path=obs_predictions_b8_out_path,
                 tmp_dir=tmp_dir,
             )
-            read_packed_file(obs_predictions_b8_out_path, num_bits=int(num_obs), num_shots=int(num_shots), label="Plugin prediction bytes")
+            read_packed_file(
+                obs_predictions_b8_out_path, num_bits=int(num_obs), num_shots=int(num_shots), label="Plugin prediction bytes",
+            )
             return
 
         stim = _require_stim()
@@ -281,7 +287,9 @@ class DecoderPluginAdapter:
             raise ValueError(
                 f"DEM has {dem.num_observables} observables, expected {num_obs}."
             )
-        dets = read_packed_file(dets_b8_in_path, num_bits=int(num_dets), num_shots=int(num_shots), label="Detector file")
+        dets = read_packed_file(
+            dets_b8_in_path, num_bits=int(num_dets), num_shots=int(num_shots), label="Detector file",
+        )
         predictions = self.compile_decoder_for_dem(
             dem=dem
         ).decode_shots_bit_packed(
