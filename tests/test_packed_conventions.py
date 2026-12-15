@@ -101,7 +101,7 @@ def test_stim_and_decoders(n, tmp_path):
     dem = circuit.detector_error_model(decompose_errors=True)
     unpacked = np.array([[i >> j & 1 for j in range(10)] for i in range(1024)], dtype=np.uint8)
     expected = np.array([[int.from_bytes(bytes(row), "little") >> j & 1 for j in range(n)] for row in obs], dtype=np.uint8)
-    for correlated, decoder in zip((False, True), builtin_custom_decoders().values()):
+    for correlated, decoder in zip((False, True), builtin_custom_decoders().values(), strict=True):
         matching = pymatching.Matching.from_detector_error_model(dem, enable_correlations=correlated)
         np.testing.assert_array_equal(matching.decode_batch(unpacked, enable_correlations=correlated), expected)
         compiled = decoder.compile_decoder_for_dem(dem=dem)
@@ -133,6 +133,10 @@ def test_stim_and_decoders(n, tmp_path):
     bad_report = compare_decoders_exact_shots(circuit_path=str(path), shots=1024,
                                              replay_samples=(det, wrong_truth), include_external_plugins=False)
     assert all(row["errors"] == 512 for row in bad_report["rows"])
+    valid_but_reversed = np.packbits(unpacked[:, ::-1], axis=1, bitorder="little")
+    bad_report = compare_decoders_exact_shots(circuit_path=str(path), shots=1024,
+                                             replay_samples=(valid_but_reversed, obs), include_external_plugins=False)
+    assert all(row["errors"] > 0 for row in bad_report["rows"])
     reversed_bits = np.packbits(unpacked, axis=1, bitorder="big")
     with pytest.raises(ValueError, match="padding"):
         compare_decoders_exact_shots(circuit_path=str(path), shots=1024,
