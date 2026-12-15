@@ -113,8 +113,12 @@ def compare_decoders_exact_shots(
         )
     else:
         detector_data, actual_observables = replay_samples
-    detector_data = validate_packed(detector_data, num_bits=circuit.num_detectors, num_shots=shots, label="Detector samples")
-    actual_observables = validate_packed(actual_observables, num_bits=circuit.num_observables, num_shots=shots, label="Observable samples")
+    detector_data = validate_packed(
+        detector_data, num_bits=circuit.num_detectors, num_shots=shots, label="Detector samples",
+    )
+    actual_observables = validate_packed(
+        actual_observables, num_bits=circuit.num_observables, num_shots=shots, label="Observable samples",
+    )
 
     registry = custom_decoder_registry(include_external=include_external_plugins)
     unknown = [name for name in decoders if name not in registry]
