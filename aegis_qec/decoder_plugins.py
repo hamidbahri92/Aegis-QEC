@@ -186,7 +186,7 @@ class _FileBackedCompiledDecoder:
                 obs_predictions_b8_out_path=obs_path,
                 tmp_dir=tmp_dir,
             )
-            predictions = read_packed_file(obs_path, num_bits=self.num_observables, num_shots=num_shots, label="Plugin prediction file")
+            predictions = read_packed_file(obs_path, num_bits=self.num_observables, num_shots=num_shots, label="Plugin prediction bytes")
 
         return _validate_predictions(
             predictions,
@@ -268,7 +268,7 @@ class DecoderPluginAdapter:
                 obs_predictions_b8_out_path=obs_predictions_b8_out_path,
                 tmp_dir=tmp_dir,
             )
-            read_packed_file(obs_predictions_b8_out_path, num_bits=int(num_obs), num_shots=int(num_shots), label="Plugin prediction file")
+            read_packed_file(obs_predictions_b8_out_path, num_bits=int(num_obs), num_shots=int(num_shots), label="Plugin prediction bytes")
             return
 
         stim = _require_stim()
