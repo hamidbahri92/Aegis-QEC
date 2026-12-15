@@ -2,13 +2,17 @@ from __future__ import annotations
 
 import hashlib
 import json
+import platform
 import time
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any, Sequence
 
 import numpy as np
 
 from .decoder_plugins import custom_decoder_registry
+from .packed import validate_packed
+from .paired import paired_counts
 from .research import wilson_interval
 
 
@@ -17,8 +21,7 @@ def _require_stim():
         import stim
     except ImportError as exc:
         raise RuntimeError(
-            "Exact-shot comparison requires Stim. Install with: "
-            "python -m pip install -U 'aegis-qec[full]'"
+            "Exact-shot comparison requires Stim. Install with: python -m pip install -U 'aegis-qec[full]'"
         ) from exc
     return stim
 
@@ -73,14 +76,24 @@ def compare_decoders_exact_shots(
     basis: str = "x",
     rounds: int | None = None,
     include_external_plugins: bool = True,
+    accuracy_margin: float = 0.0,
+    trials: int = 1,
+    replay_samples: tuple[np.ndarray, np.ndarray] | None = None,
+    retain_samples: bool = False,
 ) -> dict[str, Any]:
     """Compare custom decoders on the exact same bit-packed detector shots."""
 
+    if not 0 <= accuracy_margin <= 1:
+        raise ValueError("Accuracy margin must be between zero and one.")
+    if trials < 1:
+        raise ValueError("trials must be positive")
     if shots < 1:
         raise ValueError("shots must be positive")
     if not decoders:
         raise ValueError("at least one decoder is required")
 
+    if len(set(decoders)) != len(decoders):
+        raise ValueError("Decoder names must be distinct.")
     circuit = _build_comparison_circuit(
         circuit_path=circuit_path,
         distance=distance,
@@ -88,47 +101,57 @@ def compare_decoders_exact_shots(
         basis=basis,
         rounds=rounds,
     )
+    if not circuit.num_observables:
+        raise ValueError("Add OBSERVABLE_INCLUDE to score logical failures.")
     dem = circuit.detector_error_model(decompose_errors=True)
     circuit_text = str(circuit)
     dem_text = str(dem)
 
-    detector_data, actual_observables = circuit.compile_detector_sampler(
-        seed=int(seed)
-    ).sample(
-        shots=int(shots),
-        separate_observables=True,
-        bit_packed=True,
+    if replay_samples is None:
+        detector_data, actual_observables = circuit.compile_detector_sampler(seed=int(seed)).sample(
+            shots=int(shots), separate_observables=True, bit_packed=True
+        )
+    else:
+        detector_data, actual_observables = replay_samples
+    detector_data = validate_packed(
+        detector_data, num_bits=circuit.num_detectors, num_shots=shots, label="Detector samples",
+    )
+    actual_observables = validate_packed(
+        actual_observables, num_bits=circuit.num_observables, num_shots=shots, label="Observable samples",
     )
 
-    registry = custom_decoder_registry(
-        include_external=include_external_plugins
-    )
+    registry = custom_decoder_registry(include_external=include_external_plugins)
     unknown = [name for name in decoders if name not in registry]
     if unknown:
         raise ValueError(
-            "Unknown exact-shot decoder(s): "
-            + ", ".join(unknown)
-            + ". Available: "
-            + ", ".join(sorted(registry))
+            "Unknown exact-shot decoder(s): " + ", ".join(unknown) + ". Available: " + ", ".join(sorted(registry))
         )
 
     predictions: dict[str, np.ndarray] = {}
+    compiled = {name: registry[name].compile_decoder_for_dem(dem=dem) for name in decoders}
+    timings: dict[str, list[float]] = {name: [] for name in decoders}
+    # A single trial preserves the original one-call workflow. Otherwise warm up once.
+    for trial in range(-1 if trials > 1 else 0, trials):
+        order = decoders if trial % 2 == 0 else reversed(decoders)
+        for name in order:
+            batch = detector_data.copy()
+            started = time.perf_counter()
+            predicted = compiled[name].decode_shots_bit_packed(bit_packed_detection_event_data=batch)
+            seconds = time.perf_counter() - started
+            if predicted.shape != actual_observables.shape or predicted.dtype != np.uint8:
+                raise ValueError(f"Decoder {name!r} must return uint8 with shape {actual_observables.shape}.")
+            if circuit.num_observables % 8 and np.any(predicted[:, -1] >> (circuit.num_observables % 8)):
+                raise ValueError(f"Decoder {name!r} returned nonzero padding.")
+            if name in predictions and not np.array_equal(predicted, predictions[name]):
+                raise ValueError(f"Decoder {name!r} changed predictions across timing trials.")
+            predictions[name] = predicted.copy()
+            if trial >= 0:
+                timings[name].append(seconds)
+
     rows: list[dict[str, Any]] = []
     for name in decoders:
-        compiled = registry[name].compile_decoder_for_dem(dem=dem)
-        started = time.perf_counter()
-        predicted = compiled.decode_shots_bit_packed(
-            bit_packed_detection_event_data=detector_data
-        )
-        seconds = time.perf_counter() - started
-        if predicted.shape != actual_observables.shape:
-            raise ValueError(
-                f"Decoder {name!r} returned shape {predicted.shape}, expected "
-                f"{actual_observables.shape}."
-            )
-        predicted = np.asarray(predicted, dtype=np.uint8)
-        predictions[name] = predicted
-
+        predicted = predictions[name]
+        seconds = float(np.median(timings[name]))
         failures = np.any(
             np.bitwise_xor(predicted, actual_observables) != 0,
             axis=1,
@@ -145,9 +168,9 @@ def compare_decoders_exact_shots(
                 "ci95_low": float(ci_low),
                 "ci95_high": float(ci_high),
                 "decode_seconds": float(seconds),
-                "decode_shots_per_second": float(
-                    shots / max(seconds, 1.0e-12)
-                ),
+                "decode_trials_seconds": timings[name],
+                "prediction_sha256": hashlib.sha256(predicted.tobytes()).hexdigest(),
+                "decode_shots_per_second": float(shots / max(seconds, 1.0e-12)),
             }
         )
 
@@ -162,6 +185,7 @@ def compare_decoders_exact_shots(
             disagreements.append(
                 {
                     "left": left,
+                    **paired_counts(predictions[left], predictions[right], actual_observables, accuracy_margin),
                     "right": right,
                     "disagreement_shots": int(np.sum(disagree)),
                     "disagreement_rate": float(np.mean(disagree)),
@@ -170,8 +194,27 @@ def compare_decoders_exact_shots(
 
     return {
         "schema_version": 1,
+        "timing": {
+            "trials": trials,
+            "warmups": int(trials > 1),
+            "order": "alternating",
+            "scope": "median batch decode only",
+            "platform": platform.platform(),
+            "machine": platform.machine(),
+        },
+        "versions": {
+            "python": platform.python_version(),
+            **{p: version(p) for p in ("aegis-qec", "stim", "pymatching", "numpy", "scipy")},
+        },
+        "sample_source": "generated" if replay_samples is None else "replayed",
+        **(
+            {"samples": {"detectors": detector_data.tobytes().hex(), "truth": actual_observables.tobytes().hex()}}
+            if retain_samples
+            else {}
+        ),
         "comparison_type": "exact_shared_detector_shots",
         "configuration": {
+            "accuracy_margin": accuracy_margin,
             "decoders": list(decoders),
             "shots": int(shots),
             "seed": int(seed),
@@ -182,18 +225,10 @@ def compare_decoders_exact_shots(
             "rounds": rounds if rounds is not None else "distance",
         },
         "provenance": {
-            "circuit_sha256": hashlib.sha256(
-                circuit_text.encode("utf-8")
-            ).hexdigest(),
-            "dem_sha256": hashlib.sha256(
-                dem_text.encode("utf-8")
-            ).hexdigest(),
-            "detector_sample_sha256": hashlib.sha256(
-                detector_data.tobytes(order="C")
-            ).hexdigest(),
-            "observable_sample_sha256": hashlib.sha256(
-                actual_observables.tobytes(order="C")
-            ).hexdigest(),
+            "circuit_sha256": hashlib.sha256(circuit_text.encode("utf-8")).hexdigest(),
+            "dem_sha256": hashlib.sha256(dem_text.encode("utf-8")).hexdigest(),
+            "detector_sample_sha256": hashlib.sha256(detector_data.tobytes(order="C")).hexdigest(),
+            "observable_sample_sha256": hashlib.sha256(actual_observables.tobytes(order="C")).hexdigest(),
             "num_detectors": int(circuit.num_detectors),
             "num_observables": int(circuit.num_observables),
         },

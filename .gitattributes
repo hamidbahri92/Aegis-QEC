@@ -1,1 +1,4 @@
 * text=auto
+
+# Preserve the byte hashes used by the standalone decoder audit.
+examples/decoder_audit/records/* -text -diff

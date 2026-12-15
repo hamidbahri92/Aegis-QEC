@@ -344,6 +344,12 @@ def main():
         st.divider()
         st.caption("Use 'aegis doctor' in a terminal for a complete installation check.")
 
+    if st.sidebar.radio("Workspace", ["Experiment tools", "Compare decoders"]) == "Compare decoders":
+        from gui.comparison import comparison_lab
+
+        comparison_lab()
+        return 0
+
     st.info(
         "The published >100,000× comparison belongs to PyMatching's named surface-code "
         "benchmark against NetworkX. Results in this application are Aegis end-to-end measurements."
@@ -825,4 +831,4 @@ def main():
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()

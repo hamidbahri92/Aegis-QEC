@@ -1,5 +1,7 @@
 # Benchmarking Aegis QEC
 
+For the Research Lab milestone, use the [decoder comparison definition of done](DECODER_COMPARISON_DONE.md) to review release evidence.
+
 Aegis QEC exposes several benchmarks that answer different questions. Keeping those questions separate is the easiest way to avoid misleading performance or error-correction claims.
 
 ## One rule to remember
@@ -99,3 +101,57 @@ When comparing two decoders, feed them equivalent inputs and define the timed re
 When reporting logical failure, state what supplied the physical errors, detector events, and logical ground truth.
 
 When quoting sparse-blossom speedups, cite the upstream paper rather than presenting those numbers as measurements made by Aegis.
+
+## Paired decoder comparison in the workbench
+
+Install the full and GUI extras, then run `aegis gui`. Select **Compare decoders** in the sidebar. Set the minimum meaningful change before inspecting outcomes. The GUI uses percentage points. The CLI uses an absolute fraction, so 0.5 points in the GUI equals 0.005 here.
+
+```bash
+aegis compare --shots 10000 --seed 1234 --distance 5 --basis x --p 0.006 --trials 4 --accuracy-margin 0.005
+```
+
+The baseline is the first decoder. A shot fails if any logical prediction differs from truth. Candidate error rate minus baseline error rate equals (failures introduced minus failures fixed) divided by shots. The two discordant counts each have a marginal binomial distribution for fixed independent identically distributed shots. We compute 97.5% two-sided Clopper-Pearson bounds for each probability and subtract opposite endpoints. Bonferroni gives at least 95% coverage for the difference per pair. This conservative interval does not account for searching many pairs, adaptive stopping or correlated shots. Improvement requires its upper bound below the negative margin. Regression requires its lower bound above the positive margin. Otherwise the verdict is inconclusive.
+
+A single trial times a single decode. For more trials we warm up once, alternate decoder order and report median decode duration and raw times. Use an even count for balanced order. Each trial reuses the same samples. Timing repetitions do not increase the scientific sample size. Timing is descriptive and excludes compilation and sampling. Changed predictions abort the comparison.
+
+### Analyze saved predictions
+
+Select **Compare saved predictions** and download both example files. Each JSON object contains a decoder name, shared batch ID, lowercase SHA-256 digests of the circuit and detector error model, an observable convention string, ordered unique integer shot IDs and equal-width binary strings for truth and predictions in that convention. The 4 MB limit applies separately to each input. Example digests are placeholders. Use actual hashes on real data. The checks compare declarations and order, and cannot detect mislabeled predictions where metadata remains unchanged. This path does not execute uploaded code or establish provenance.
+
+### Reproduce a live result
+
+Enable **Include simulated detector samples and truth** before running. Download the replay JSON and share the displayed digest through a separate trusted channel. Review the report before sharing. Only the replay file includes packed samples. The offline HTML and summary JSON include hashes and configuration. Use **Verify a replay** or run the displayed command with the actual SHA-256 in place of DIGEST.
+
+```bash
+python -m aegis_qec.replay replay.json DIGEST
+```
+
+Replay is limited to the two built-in Lab decoders and generated circuits. It checks the file digest, circuit and sample hashes, predictions and accuracy against the recorded data. It does not authenticate the author, prove how samples were generated or verify timing. Match the recorded software versions if replay differs.
+
+For browser regression testing, start the workbench on loopback port 8501. In a separate shell with Playwright and Chromium installed run `python scripts/check_comparison_browser.py`.
+
+### Measure operational reliability separately
+
+In **Verify a replay**, find **Measure speed and reliability on this machine**. Alternatively use the CLI with the independently supplied digest.
+
+```bash
+python -m aegis_qec.qualification replay.json DIGEST --runs 12 --timeout 15 --speed-margin 0.1 --failure-margin 0 > attempts.json
+```
+
+This checks completed, replayable Lab results. Initial verification is a prerequisite outside the timed attempts. Each attempt starts a fresh local process with a wall-clock timeout including startup. Each worker warms up once and reports the median of two decode times. A nonzero exit counts as failed, a timeout as timed out, and unusable output or a prediction hash mismatch as invalid. All three count as operational failures, regardless of logical accuracy. A failed preflight produces no measurement. A failed attempt withholds the speed verdict.
+
+The output keeps each pair in baseline, candidate order. Execution alternates which decoder starts first. Each two-pair block yields the geometric mean of the candidate/baseline decode time ratios. With at least six independent blocks sharing a common median, their minimum and maximum bound that median with at least 96.875% coverage. More blocks make this range more conservative. Speed verdicts require the whole range to clear the chosen margin around 1. Operational failure differences use the same paired interval as logical failures, applied to attempts. These are separate, per-metric intervals. Shared load, thermal drift and dependent failures may invalidate the assumptions. This repeated-batch test cannot establish production uptime.
+
+To recompute the recorded summaries from raw pairs, use the original prespecified margins.
+
+```python
+import json
+from pathlib import Path
+from aegis_qec.qualification import summarize
+
+record = json.loads(Path("attempts.json").read_text())
+computed = summarize(record["pairs"], speed_margin=0.1, failure_margin=0)
+assert all(record[k] == v for k, v in computed.items())
+```
+
+Set `AEGIS_TEST_QUALIFICATION=1` when running the browser check to include the 24-process workload.

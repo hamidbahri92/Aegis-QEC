@@ -1,0 +1,6 @@
+matplotlib==3.11.2
+networkx==3.7
+numpy==2.5.5
+PyMatching==2.4.0
+scipy==1.18.1
+stim==1.16.0

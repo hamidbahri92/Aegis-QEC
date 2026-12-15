@@ -260,6 +260,8 @@ def _compare(args: argparse.Namespace) -> int:
     try:
         comparison = compare_decoders_exact_shots(
             decoders=args.decoder,
+            trials=args.trials,
+            accuracy_margin=args.accuracy_margin,
             shots=args.shots,
             seed=args.seed,
             circuit_path=args.circuit,
@@ -282,7 +284,10 @@ def _compare(args: argparse.Namespace) -> int:
             f"{float(row['ci95_high']):.6g}] "
             f"throughput={float(row['decode_shots_per_second']):.3f} shots/s"
         )
+    from .paired import summary
+
     for row in comparison["pairwise_disagreements"]:
+        print(summary(row))
         print(
             f"disagreement {row['left']} vs {row['right']}: "
             f"{row['disagreement_shots']}/{comparison['configuration']['shots']} "
@@ -1054,6 +1059,8 @@ def _parser() -> argparse.ArgumentParser:
         nargs="+",
         default=["aegis-pymatching", "aegis-pymatching-correlated"],
     )
+    compare.add_argument("--accuracy-margin", type=float, default=0.0, help="Absolute error-rate margin as a fraction")
+    compare.add_argument("--trials", type=int, default=1, help="Timed decode batches, with warm-up if repeated")
     compare.add_argument("--shots", type=int, default=10000)
     compare.add_argument("--seed", type=int, default=1234)
     compare.add_argument("--circuit", help="Optional .stim circuit file.")
