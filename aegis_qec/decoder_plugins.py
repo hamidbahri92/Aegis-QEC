@@ -273,7 +273,8 @@ class DecoderPluginAdapter:
                 tmp_dir=tmp_dir,
             )
             read_packed_file(
-                obs_predictions_b8_out_path, num_bits=int(num_obs), num_shots=int(num_shots), label="Plugin prediction bytes",
+                obs_predictions_b8_out_path, num_bits=int(num_obs),
+                num_shots=int(num_shots), label="Plugin prediction bytes",
             )
             return
 
