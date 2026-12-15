@@ -54,3 +54,37 @@ Optional seeded regeneration: matched / differed / not run
 First mismatch or point of confusion:
 What evidence would you need before switching decoders?
 ```
+
+## Independent convention qualification
+
+The reference replay above establishes integration agreement, not independent physics.
+The additional tests in `tests/test_packed_conventions.py` separate binary conventions
+from logical-operator grounding. Run from the repository root in an environment with
+Aegis and the full dependencies installed:
+
+```bash
+python -m pip install -e ".[full,dev]"
+python -m pytest -q tests/test_packed_conventions.py tests/test_decoder_plugin_sdk.py
+python examples/decoder_audit/verify.py examples/decoder_audit/records c699b2da6149b66024bf07c288ea574a9266f8531c10823cab200d255fedc0f4
+```
+
+The last command requires the published dependency versions in requirements.txt.
+The tests exhaust all 1,024 binary detector patterns for two logical observables
+and ten logical observables, with independently computed integer-byte/parity answers.
+They compare Stim deterministic fault samples, unpacked PyMatching, ordinary and
+correlated Aegis packed/file decoding, and exact-shot scoring. Deliberate bit reversal,
+observable swaps, nonzero padding and trailing file bytes must be detected.
+
+A separate coordinate-based rotated-code oracle calculates stabilizer and logical
+anticommutation parities for final data-qubit X/Y/Z faults in both memory bases at
+distances three and five. Full conjugate logical strings must flip the logical
+observable without syndrome, while stabilizer-supported faults must not. The test
+does not derive logical support from Stim's OBSERVABLE_INCLUDE records. It uses
+Stim detector coordinates only to align the predicted syndrome to its output indices.
+
+These are finite, deterministic convention tests, not proofs of all circuit-level
+faults, arbitrary code layouts, decoder optimality or hardware performance.
+The exhaustive synthetic fixture is not a representative noise distribution.
+Boundary checks and plugin input isolation add work to timed decoding, so old
+throughput measurements must not be interpreted as measurements of the new code.
+The immutable reference records and manifest remain unchanged.
