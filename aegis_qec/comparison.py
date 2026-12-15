@@ -11,6 +11,7 @@ from typing import Any, Sequence
 import numpy as np
 
 from .decoder_plugins import custom_decoder_registry
+from .packed import validate_packed
 from .paired import paired_counts
 from .research import wilson_interval
 
@@ -112,11 +113,8 @@ def compare_decoders_exact_shots(
         )
     else:
         detector_data, actual_observables = replay_samples
-        for array, width in ((detector_data, circuit.num_detectors), (actual_observables, circuit.num_observables)):
-            if array.dtype != np.uint8 or array.shape != (shots, (width + 7) // 8):
-                raise ValueError("Replay sample dimensions or type do not match the circuit.")
-            if width % 8 and np.any(array[:, -1] >> (width % 8)):
-                raise ValueError("Replay samples must have zero padding.")
+    detector_data = validate_packed(detector_data, num_bits=circuit.num_detectors, num_shots=shots, label="Detector samples")
+    actual_observables = validate_packed(actual_observables, num_bits=circuit.num_observables, num_shots=shots, label="Observable samples")
 
     registry = custom_decoder_registry(include_external=include_external_plugins)
     unknown = [name for name in decoders if name not in registry]
