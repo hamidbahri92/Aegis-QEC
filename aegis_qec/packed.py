@@ -13,7 +13,8 @@ def validate_packed(data, *, num_bits, num_shots=None, label="Packed data"):
     if array.ndim != 2 or array.shape[1] != width or (
         num_shots is not None and array.shape[0] != num_shots
     ):
-        raise ValueError(f"{label}: invalid shape {array.shape}; expected ({num_shots if num_shots is not None else '*'}, {width}).")
+        expected_rows = num_shots if num_shots is not None else "*"
+        raise ValueError(f"{label}: invalid shape {array.shape}; expected ({expected_rows}, {width}).")
     if num_bits % 8 and np.any(array[:, -1] >> (num_bits % 8)):
         raise ValueError(f"{label}: nonzero padding bits.")
     return np.ascontiguousarray(array)
