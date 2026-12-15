@@ -166,3 +166,45 @@ def test_surface_final_faults(distance, basis):
         expected = [tuple(coords[i][:2]) in expected_syndrome and coords[i][2] == distance for i in range(circuit.num_detectors)]
         np.testing.assert_array_equal(detectors, np.tile(expected, (2, 1)))
         np.testing.assert_array_equal(observables, np.full((2, 1), expected_obs, dtype=bool))
+
+
+def test_plugin_corruption_is_rejected(tmp_path):
+    stim = pytest.importorskip("stim")
+    from aegis_qec.decoder_plugins import normalize_decoder_plugin
+
+    dem = fixture(stim, 2).detector_error_model(decompose_errors=True)
+    det, obs = matrices(2)
+
+    class BadCompiled:
+        def decode_shots_bit_packed(self, *, bit_packed_detection_event_data):
+            bit_packed_detection_event_data[:] = 0
+            return np.full_like(obs, 4)
+
+    class BadDecoder:
+        def compile_decoder_for_dem(self, *, dem):
+            return BadCompiled()
+
+    compiled = normalize_decoder_plugin("bad-padding", BadDecoder()).compile_decoder_for_dem(dem=dem)
+    before = det.copy()
+    with pytest.raises(ValueError, match="padding"):
+        compiled.decode_shots_bit_packed(bit_packed_detection_event_data=det)
+    np.testing.assert_array_equal(det, before)
+
+    class BadFile:
+        def __init__(self, data):
+            self.data = data
+
+        def decode_via_files(self, **kwargs):
+            from pathlib import Path
+            Path(kwargs["obs_predictions_b8_out_path"]).write_bytes(self.data)
+
+    for data, reason in [(obs.tobytes() + b"\x00", "byte count"), (bytes([4]) * 1024, "padding")]:
+        decoder = normalize_decoder_plugin("bad-file", BadFile(data))
+        with pytest.raises(ValueError, match=reason):
+            decoder.compile_decoder_for_dem(dem=dem).decode_shots_bit_packed(bit_packed_detection_event_data=det)
+        dem_path, det_path, obs_path = (tmp_path / name for name in ("model.dem", "det.b8", "obs.b8"))
+        dem.to_file(dem_path)
+        det.tofile(det_path)
+        with pytest.raises(ValueError, match=reason):
+            decoder.decode_via_files(num_shots=1024, num_dets=10, num_obs=2, dem_path=dem_path,
+                                     dets_b8_in_path=det_path, obs_predictions_b8_out_path=obs_path, tmp_dir=tmp_path)
