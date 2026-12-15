@@ -72,8 +72,12 @@ def verify_case(record, circuit, dem, spec, resample):
         )
         require(events.tobytes() == raw and observables.tobytes() == labels, "seeded resampling")
     # Use unpacked predictions here to independently check the packed decoder path.
-    shots = np.unpackbits(np.frombuffer(raw, dtype=np.uint8).reshape(SHOTS, -1), axis=1, bitorder="little")
-    require(shots.shape[1] == circuit.num_detectors and circuit.num_observables == 1, "dimensions")
+    width = (circuit.num_detectors + 7) // 8
+    require(len(raw) == SHOTS * width and circuit.num_observables == 1, "dimensions")
+    packed = np.frombuffer(raw, dtype=np.uint8).reshape(SHOTS, width)
+    if circuit.num_detectors % 8:
+        require(not np.any(packed[:, -1] >> (circuit.num_detectors % 8)), "detector padding")
+    shots = np.unpackbits(packed, axis=1, count=circuit.num_detectors, bitorder="little")
     truth = np.frombuffer(labels, dtype=np.uint8)
     require(len(truth) == SHOTS and np.all(truth <= 1), "binary labels")
     failures = []
