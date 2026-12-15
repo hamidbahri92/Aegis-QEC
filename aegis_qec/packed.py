@@ -9,7 +9,7 @@ def validate_packed(data, *, num_bits, num_shots=None, label="Packed data"):
     array = np.asarray(data)
     width = (num_bits + 7) // 8
     if array.dtype != np.uint8:
-        raise ValueError(f"{label}: expected uint8, got {array.dtype}.")
+        raise ValueError(f"{label}: expected numpy.uint8, got {array.dtype}.")
     if array.ndim != 2 or array.shape[1] != width or (
         num_shots is not None and array.shape[0] != num_shots
     ):
